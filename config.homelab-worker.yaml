@@ -32,7 +32,7 @@ receivers:
   # config.ci-runner-host.yaml, plus /var/lib/containerd (k3s's containerd and
   # Docker's both live under /var/lib on an agent).
   hostmetrics:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       cpu:
         metrics:
@@ -45,7 +45,15 @@ receivers:
             enabled: true
       paging:
       disk:
+        exclude:
+          devices: ["^loop.*", "^ram.*", "^nbd.*"]
+          match_type: regexp
       network:
+        # veth*, cali*, lxc* and bridge devices are per-pod and per-container
+        # and churn constantly; they were most of the network series.
+        exclude:
+          interfaces: ["^veth.*", "^cali.*", "^lxc.*", "^br-.*", "^docker0$", "^lo$"]
+          match_type: regexp
       filesystem:
         exclude_mount_points:
           mount_points:
@@ -84,6 +92,27 @@ receivers:
           match_type: strict
 
 processors:
+  # Metric-volume cut (plan address-honeycomb-alerts, bd-ib-xkwdap): the
+  # hostmetrics cpu scraper emits one series per core per state, which was ~9M
+  # data points/day across the fleet. Aggregate the `cpu` attribute away,
+  # keeping `state`. Time is a counter, so SUM; utilization is a per-core
+  # fraction, so MEAN (every consumer reads AVG of utilization filtered to
+  # state=idle).
+  metricstransform/cpu_aggregate:
+    transforms:
+      - include: system.cpu.time
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: sum
+      - include: system.cpu.utilization
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: mean
+
   batch:
     timeout: 5s
 
@@ -123,5 +152,5 @@ service:
   pipelines:
     metrics/host:
       receivers: [hostmetrics]
-      processors: [resource/host, transform/mark, batch]
+      processors: [resource/host, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_livespec]

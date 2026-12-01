@@ -47,7 +47,7 @@ receivers:
   # minus docker_stats (this host runs containerd under k3s; per-pod resource
   # attribution comes from kubeletstats below instead).
   hostmetrics:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       cpu:
         metrics:
@@ -60,7 +60,15 @@ receivers:
             enabled: true
       paging:
       disk:
+        exclude:
+          devices: ["^loop.*", "^ram.*", "^nbd.*"]
+          match_type: regexp
       network:
+        # veth*, cali*, lxc* and bridge devices are per-pod and per-container
+        # and churn constantly; they were most of the network series.
+        exclude:
+          interfaces: ["^veth.*", "^cali.*", "^lxc.*", "^br-.*", "^docker0$", "^lo$"]
+          match_type: regexp
       filesystem:
         exclude_mount_points:
           mount_points:
@@ -105,7 +113,7 @@ receivers:
   # the admin k3s.yaml.
   k8s_cluster:
     auth_type: kubeConfig
-    collection_interval: 30s
+    collection_interval: 60s
     node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure]
     allocatable_types_to_report: [cpu, memory, ephemeral-storage, pods]
     # WHY a container is not running (livespec-dev-tooling v094 'Runner-pool
@@ -177,7 +185,7 @@ receivers:
         config:
           auth_type: kubeConfig
           endpoint: "`name`"
-          collection_interval: 30s
+          collection_interval: 60s
           metric_groups: [node, pod, container]
           metrics:
             k8s.pod.cpu_request_utilization:
@@ -207,6 +215,27 @@ extensions:
     observe_pods: false
 
 processors:
+  # Metric-volume cut (plan address-honeycomb-alerts, bd-ib-xkwdap): the
+  # hostmetrics cpu scraper emits one series per core per state, which was ~9M
+  # data points/day across the fleet. Aggregate the `cpu` attribute away,
+  # keeping `state`. Time is a counter, so SUM; utilization is a per-core
+  # fraction, so MEAN (every consumer reads AVG of utilization filtered to
+  # state=idle).
+  metricstransform/cpu_aggregate:
+    transforms:
+      - include: system.cpu.time
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: sum
+      - include: system.cpu.utilization
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: mean
+
   batch:
     timeout: 5s
 
@@ -406,7 +435,7 @@ service:
     # without touching the host/liveness path the triggers depend on.
     metrics/host:
       receivers: [hostmetrics, otlp]
-      processors: [resourcedetection/system, transform/mark, batch]
+      processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_livespec]
     metrics/k3s:
       receivers: [k8s_cluster, receiver_creator/kubelets]
