@@ -359,9 +359,15 @@ service:
     # Host + per-container resource metrics on their own pipeline so they route
     # to the named livespec-host-metrics dataset (via otlp/honeycomb_hostmetrics)
     # while OTLP-received app metrics keep their existing auto-routing above.
+    # NOT cpu-aggregated (unlike metrics/host_livespec below): the agent-activity
+    # trigger `host CPU saturation (vmi3006760)` (mMmMEEKb7ZR) reads this
+    # dataset's per-core idle values against a threshold derived from them, so
+    # averaging the cores away would change what it measures. This export is the
+    # duplicate that the metric-volume plan (bd-ib-xkwdap) retires once the
+    # agent-activity triggers that read it are re-pointed at the livespec env.
     metrics/host:
       receivers: [hostmetrics, docker_stats]
-      processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
+      processors: [resourcedetection/system, transform/mark, batch]
       exporters: [otlp/honeycomb_hostmetrics]
     # The dev host's host metrics ALSO go to the `livespec` env's metrics
     # dataset, beside every other execution target's, because the radar
