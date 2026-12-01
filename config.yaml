@@ -29,7 +29,7 @@ receivers:
   # scrapers read world-readable /proc and /sys, so the non-root `ubuntu`
   # service user can collect them.
   hostmetrics:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       # system.cpu.utilization is opt-in (default emits only the cumulative
       # system.cpu.time counter, which Honeycomb metrics datasets cannot
@@ -56,6 +56,9 @@ receivers:
             enabled: true
       paging:
       disk:
+        exclude:
+          devices: ["^loop.*", "^ram.*", "^nbd.*"]
+          match_type: regexp
       filesystem:
         # Keep to real disks: exclude pseudo-filesystems and the many docker
         # overlay mounts, which would otherwise explode mount-point cardinality.
@@ -100,7 +103,7 @@ receivers:
   # include_virtual_filesystems (without it a tmpfs is dropped even when named),
   # and the opt-in system.filesystem.utilization share the fill trigger reads.
   hostmetrics/tmpfs:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       filesystem:
         include_virtual_filesystems: true
@@ -119,9 +122,30 @@ receivers:
   # `docker` group, so no extra grant is needed. Read-only stats.
   docker_stats:
     endpoint: unix:///var/run/docker.sock
-    collection_interval: 30s
+    collection_interval: 60s
 
 processors:
+  # Metric-volume cut (plan address-honeycomb-alerts, bd-ib-xkwdap): the
+  # hostmetrics cpu scraper emits one series per core per state, which was ~9M
+  # data points/day across the fleet. Aggregate the `cpu` attribute away,
+  # keeping `state`. Time is a counter, so SUM; utilization is a per-core
+  # fraction, so MEAN (every consumer reads AVG of utilization filtered to
+  # state=idle).
+  metricstransform/cpu_aggregate:
+    transforms:
+      - include: system.cpu.time
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: sum
+      - include: system.cpu.utilization
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: mean
+
   batch:
     timeout: 5s
 
@@ -337,7 +361,7 @@ service:
     # while OTLP-received app metrics keep their existing auto-routing above.
     metrics/host:
       receivers: [hostmetrics, docker_stats]
-      processors: [resourcedetection/system, transform/mark, batch]
+      processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_hostmetrics]
     # The dev host's host metrics ALSO go to the `livespec` env's metrics
     # dataset, beside every other execution target's, because the radar
@@ -351,5 +375,5 @@ service:
     # HONEYCOMB_INGEST_KEY_LIVESPEC, already in this host's .env for bd-guard.
     metrics/host_livespec:
       receivers: [hostmetrics, hostmetrics/tmpfs]
-      processors: [resourcedetection/system, transform/mark, batch]
+      processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_livespec]

@@ -56,7 +56,7 @@ receivers:
         endpoint: 127.0.0.1:4319
 
   hostmetrics:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       # system.cpu.utilization is opt-in (default emits only the cumulative
       # system.cpu.time counter, which Honeycomb metrics datasets cannot
@@ -83,6 +83,9 @@ receivers:
             enabled: true
       paging:
       disk:
+        exclude:
+          devices: ["^loop.*", "^ram.*", "^nbd.*"]
+          match_type: regexp
       filesystem:
         # Keep to real disks: exclude pseudo-filesystems and the many docker
         # overlay mounts, which would otherwise explode mount-point cardinality.
@@ -127,7 +130,7 @@ receivers:
   # include_virtual_filesystems (without it a tmpfs is dropped even when named),
   # and the opt-in system.filesystem.utilization share the fill trigger reads.
   hostmetrics/tmpfs:
-    collection_interval: 30s
+    collection_interval: 60s
     scrapers:
       filesystem:
         include_virtual_filesystems: true
@@ -142,6 +145,27 @@ receivers:
             enabled: true
 
 processors:
+  # Metric-volume cut (plan address-honeycomb-alerts, bd-ib-xkwdap): the
+  # hostmetrics cpu scraper emits one series per core per state, which was ~9M
+  # data points/day across the fleet. Aggregate the `cpu` attribute away,
+  # keeping `state`. Time is a counter, so SUM; utilization is a per-core
+  # fraction, so MEAN (every consumer reads AVG of utilization filtered to
+  # state=idle).
+  metricstransform/cpu_aggregate:
+    transforms:
+      - include: system.cpu.time
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: sum
+      - include: system.cpu.utilization
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: [state]
+            aggregation_type: mean
+
   batch:
     timeout: 5s
 
@@ -200,7 +224,7 @@ service:
   pipelines:
     metrics/host_livespec:
       receivers: [hostmetrics, hostmetrics/tmpfs]
-      processors: [resourcedetection/system, transform/mark, batch]
+      processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_livespec]
     metrics/otlp_livespec:
       receivers: [otlp]
