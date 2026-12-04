@@ -180,12 +180,12 @@ processors:
       - context: resource
         statements:
           - set(attributes["collector.otel-collector"], "washere")
-          - set(attributes["collector.otel-collector.version"], "hp-factory-host.5")
+          - set(attributes["collector.otel-collector.version"], "hp-factory-host.6")
     metric_statements:
       - context: resource
         statements:
           - set(attributes["collector.otel-collector"], "washere")
-          - set(attributes["collector.otel-collector.version"], "hp-factory-host.5")
+          - set(attributes["collector.otel-collector.version"], "hp-factory-host.6")
 
 exporters:
   # hp is ALSO a k3s cluster node (a factory-only agent), so its host metrics
@@ -212,8 +212,10 @@ exporters:
 
 service:
   pipelines:
+    # docker_stats ONLY: hostmetrics here duplicated metrics/host_livespec
+    # (bd-ib-xkwdap).
     metrics/host:
-      receivers: [hostmetrics, docker_stats]
+      receivers: [docker_stats]
       processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
       exporters: [otlp/honeycomb_hostmetrics]
     metrics/host_livespec:

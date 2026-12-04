@@ -179,19 +179,19 @@ processors:
       - context: resource
         statements:
           - set(attributes["collector.otel-collector"], "washere")
-          - set(attributes["collector.otel-collector.version"], "0.14")
+          - set(attributes["collector.otel-collector.version"], "0.15")
           - set(attributes["livespec.host.role"], "dev-host")
     metric_statements:
       - context: resource
         statements:
           - set(attributes["collector.otel-collector"], "washere")
-          - set(attributes["collector.otel-collector.version"], "0.14")
+          - set(attributes["collector.otel-collector.version"], "0.15")
           - set(attributes["livespec.host.role"], "dev-host")
     log_statements:
       - context: resource
         statements:
           - set(attributes["collector.otel-collector"], "washere")
-          - set(attributes["collector.otel-collector.version"], "0.14")
+          - set(attributes["collector.otel-collector.version"], "0.15")
           - set(attributes["livespec.host.role"], "dev-host")
 
   transform/agent_timeline:
@@ -359,26 +359,22 @@ service:
     # Host + per-container resource metrics on their own pipeline so they route
     # to the named livespec-host-metrics dataset (via otlp/honeycomb_hostmetrics)
     # while OTLP-received app metrics keep their existing auto-routing above.
-    # NOT cpu-aggregated (unlike metrics/host_livespec below): the agent-activity
-    # trigger `host CPU saturation (vmi3006760)` (mMmMEEKb7ZR) reads this
-    # dataset's per-core idle values against a threshold derived from them, so
-    # averaging the cores away would change what it measures. This export is the
-    # duplicate that the metric-volume plan (bd-ib-xkwdap) retires once the
-    # agent-activity triggers that read it are re-pointed at the livespec env.
+    # Carries docker_stats ONLY. The hostmetrics receiver was a duplicate of
+    # metrics/host_livespec below and was dropped to cut Honeycomb volume
+    # (bd-ib-xkwdap); its agent-activity triggers now read the livespec env.
     metrics/host:
-      receivers: [hostmetrics, docker_stats]
+      receivers: [docker_stats]
       processors: [resourcedetection/system, transform/mark, batch]
       exporters: [otlp/honeycomb_hostmetrics]
     # The dev host's host metrics ALSO go to the `livespec` env's metrics
     # dataset, beside every other execution target's, because the radar
     # admission function reads its inputs there (livespec-dev-tooling
     # SPECIFICATION §"Execution-target pressure telemetry", v114; work item
-    # livespec-dev-tooling-z6yf2a). A SECOND pipeline, not a move: the
-    # agent-activity triggers on livespec-host-metrics keep reading this
-    # host's rows unchanged. Host metrics only — docker_stats stays
-    # agent-activity-only. Same shape as config.hp-factory.yaml's
-    # metrics/host_livespec (b7wwgy); reuses otlp/honeycomb_livespec and its
-    # HONEYCOMB_INGEST_KEY_LIVESPEC, already in this host's .env for bd-guard.
+    # livespec-dev-tooling-z6yf2a).
+    # Host metrics only; docker_stats stays agent-activity-only. Same shape as
+    # config.hp-factory.yaml's metrics/host_livespec (b7wwgy); reuses
+    # otlp/honeycomb_livespec and its HONEYCOMB_INGEST_KEY_LIVESPEC, already in
+    # this host's .env for bd-guard.
     metrics/host_livespec:
       receivers: [hostmetrics, hostmetrics/tmpfs]
       processors: [resourcedetection/system, metricstransform/cpu_aggregate, transform/mark, batch]
