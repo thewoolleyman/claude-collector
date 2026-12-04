@@ -16,19 +16,19 @@ processors:
       - context: resource
         statements:
           - set(resource.attributes["collector.agent-activity-local"], "washere")
-          - set(resource.attributes["collector.agent-activity-local.version"], "0.1")
+          - set(resource.attributes["collector.agent-activity-local.version"], "0.2")
           - set(resource.attributes["collector.agent-activity-local.host"], "macos")
     metric_statements:
       - context: resource
         statements:
           - set(resource.attributes["collector.agent-activity-local"], "washere")
-          - set(resource.attributes["collector.agent-activity-local.version"], "0.1")
+          - set(resource.attributes["collector.agent-activity-local.version"], "0.2")
           - set(resource.attributes["collector.agent-activity-local.host"], "macos")
     log_statements:
       - context: resource
         statements:
           - set(resource.attributes["collector.agent-activity-local"], "washere")
-          - set(resource.attributes["collector.agent-activity-local.version"], "0.1")
+          - set(resource.attributes["collector.agent-activity-local.version"], "0.2")
           - set(resource.attributes["collector.agent-activity-local.host"], "macos")
 
   transform/codex_normalize:
@@ -47,6 +47,24 @@ processors:
           - set(span.attributes["gen_ai.usage.total_tokens"], span.attributes["codex.turn.token_usage.total_tokens"]) where IsInt(span.attributes["codex.turn.token_usage.total_tokens"])
           - set(span.attributes["route"], span.attributes["api.path"]) where IsString(span.attributes["api.path"])
 
+  # Honeycomb event-volume cut (plan epic bd-ib-xkwdap in
+  # livespec-orchestrator-beads-fabro). Codex's internal tracing spans
+  # (handle_responses, receiving, fs.read_file, append_items, ...) were nearly
+  # all of the agent-activity codex datasets: on 2026-11-18 codex-app-server
+  # took 790,555 trace events of which 1,333 carried a token or usage count.
+  # Drop a Codex span unless one of its attribute KEYS names a token or usage
+  # count; its span events go with it. The key pattern runs over the attributes
+  # rendered as JSON, where a quote inside a string value is escaped, so only a
+  # real key can match; a new *_tokens / *token_count / *token_usage.* /
+  # *.usage.* attribute is therefore kept with no edit here. Other services
+  # (Claude Code), logs and metrics are not filtered. To revert, remove this
+  # processor from the traces pipeline.
+  filter/codex_token_spans_only:
+    error_mode: ignore
+    traces:
+      span:
+        - 'IsMatch(resource.attributes["service.name"], "^(codex-app-server|codex-exec-server|codex_cli_rs|codex_exec|node_repl)$$") and not IsMatch(String(span.attributes), "\"[A-Za-z0-9_.]*(_tokens|token_count|token_usage[.]|[.]usage[.])[A-Za-z0-9_.]*\":")'
+
 exporters:
   otlp/honeycomb:
     endpoint: ${env:HONEYCOMB_API_ENDPOINT}
@@ -57,7 +75,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [transform/mark_local, transform/codex_normalize, batch]
+      processors: [transform/mark_local, transform/codex_normalize, filter/codex_token_spans_only, batch]
       exporters: [otlp/honeycomb]
     logs:
       receivers: [otlp]
